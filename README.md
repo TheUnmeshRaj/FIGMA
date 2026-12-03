@@ -48,8 +48,11 @@ licenses and attribute MuQ and E5 before using the model or data.
 1. Select **Load FIGMA model** and wait for the real checkpoint and encoders to
    initialize. The status shows the inference device.
 2. Under **Text → Audio**, add up to 20 local audio clips (50 MiB each). Enter a
-   musical description and search. Results are ranked by cosine similarity
-   between FIGMA's actual text and audio embeddings; each result can be played.
+   musical description and search. Each clip is encoded as overlapping 10-second
+   windows with a 5-second stride. Results show the best-scoring window per clip,
+   ranked by cosine similarity between FIGMA's actual text and audio embeddings;
+   playback is limited to that window. Indexing time grows with clip length because
+   each window runs through the model.
 3. Under **Audio → Text**, upload a clip and enter at least two candidate
    descriptions, one per line. FIGMA ranks those descriptions against the
    uploaded audio. Similarities are relative to the candidates supplied.
@@ -57,10 +60,15 @@ licenses and attribute MuQ and E5 before using the model or data.
    MuQ-frame × E5-token cosine similarities. The heatmap is a model-feature
    visualization, not an evaluation score or ground-truth annotation.
 
-The demo analyzes the first 10 seconds of each clip, converted to mono 24 kHz.
-The uploaded collection is held in the running process and is cleared on server
-restart. Audio is stored temporarily in the repository's ignored `data/`
-directory and is only served by the local app.
+Text → Audio analyzes each clip in overlapping 10-second windows, 5 seconds
+apart, after conversion to mono 24 kHz. A final short window is zero-padded to
+10 seconds for model input. The returned interval is the audio range actually
+present in that window; it is a window-level match, not precise event
+localization. Audio → Text analyzes the first 10 seconds. Scores are raw cosine
+similarities—not confidence or probabilities. The uploaded collection is held
+in the running process and is cleared on server restart. Audio is stored
+temporarily in the repository's ignored `data/` directory and is only served by
+the local app.
 
 ## Architecture
 

@@ -169,6 +169,7 @@ textarea:focus { border-color: #7a8a57; box-shadow: 0 0 0 2px #c6ed6810; }
 .result-rank { color: #747d6d; font: 10px var(--mono); }
 .result-info { min-width: 0; }
 .result-name { overflow: hidden; color: #ced2c8; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.result-segment { margin-top: 4px; color: #a4b58b; font: 9px var(--mono); }
 .result-score { margin-top: 5px; color: #858d7e; font: 9px var(--mono); }
 .score-track { height: 2px; margin-top: 6px; overflow: hidden; background: #30362d; }
 .score-track i { display: block; height: 100%; background: var(--lime); }

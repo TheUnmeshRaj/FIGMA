@@ -117,6 +117,13 @@ function scoreLabel(score) {
   return Number(score).toFixed(4);
 }
 
+function formatTimestamp(seconds) {
+  const tenths = Math.round(Number(seconds) * 10);
+  const minutes = Math.floor(tenths / 600);
+  const secondLabel = ((tenths % 600) / 10).toFixed(1).padStart(4, '0');
+  return `${String(minutes).padStart(2, '0')}:${secondLabel}`;
+}
+
 function renderAudioMatches(data) {
   const results = document.querySelector('#audio-results');
   if (!data.matches.length) {
@@ -128,10 +135,25 @@ function renderAudioMatches(data) {
     const width = Math.max(2, Math.min(100, Math.abs(match.score) / maximum * 100));
     return `<div class="result-row">
       <span class="result-rank">${String(index + 1).padStart(2, '0')}</span>
-      <div class="result-info"><div class="result-name" title="${escapeHtml(match.name)}">${escapeHtml(match.name)}</div><div class="score-track"><i style="width:${width}%"></i></div><div class="result-score">cosine ${scoreLabel(match.score)}</div></div>
-      <div class="result-actions"><audio controls preload="none" src="${match.audio_url}"></audio><button class="alignment-link" data-audio-url="${match.audio_url}" data-text="${escapeHtml(data.query)}">Inspect alignment</button></div>
+      <div class="result-info"><div class="result-name" title="${escapeHtml(match.name)}">${escapeHtml(match.name)}</div><div class="result-segment">Best window ${formatTimestamp(match.segment_start_seconds)}–${formatTimestamp(match.segment_end_seconds)}</div><div class="score-track"><i style="width:${width}%"></i></div><div class="result-score">cosine ${scoreLabel(match.score)} · not confidence</div></div>
+      <div class="result-actions"><audio controls preload="none" data-start="${match.segment_start_seconds}" data-end="${match.segment_end_seconds}" src="${match.audio_url}"></audio><button class="alignment-link" data-audio-url="${match.audio_url}" data-start="${match.segment_start_seconds}" data-text="${escapeHtml(data.query)}">Inspect alignment</button></div>
     </div>`;
   }).join('')}`;
+  results.querySelectorAll('audio[data-start]').forEach((player) => {
+    const start = Number(player.dataset.start);
+    const end = Number(player.dataset.end);
+    player.addEventListener('play', () => {
+      if (player.currentTime < start || player.currentTime >= end) {
+        player.currentTime = start;
+      }
+    });
+    player.addEventListener('timeupdate', () => {
+      if (player.currentTime >= end) {
+        player.pause();
+        player.currentTime = start;
+      }
+    });
+  });
   results.querySelectorAll('.alignment-link').forEach((button) => {
     button.addEventListener('click', () => inspectCorpusAlignment(button));
   });
@@ -263,6 +285,7 @@ async function inspectCorpusAlignment(button) {
   try {
     const body = new FormData();
     body.append('text', button.dataset.text);
+    body.append('start_seconds', button.dataset.start);
     const audioId = button.dataset.audioUrl.split('/').pop();
     const data = await requestJson(`/api/alignment/corpus/${encodeURIComponent(audioId)}`, { method: 'POST', body });
     showAlignment(data);
@@ -333,6 +356,11 @@ function showAlignment(data) {
   const maximum = Math.max(...values);
   const frameCount = matrix.length;
   const tokenCount = data.tokens.length;
+  const windowStart = Number(data.start_seconds || 0);
+  const axis = document.querySelectorAll('.heatmap-axis span');
+  axis[0].textContent = `${formatTimestamp(windowStart)} s`;
+  axis[1].textContent = `${formatTimestamp(windowStart + data.duration_seconds / 2)} s`;
+  axis[2].textContent = `${formatTimestamp(windowStart + data.duration_seconds)} s`;
   const cellWidth = width / frameCount;
   const cellHeight = height / tokenCount;
   for (let frame = 0; frame < frameCount; frame += 1) {
@@ -345,8 +373,8 @@ function showAlignment(data) {
     const bounds = canvas.getBoundingClientRect();
     const frame = Math.min(frameCount - 1, Math.floor((event.clientX - bounds.left) / bounds.width * frameCount));
     const token = Math.min(tokenCount - 1, Math.floor((event.clientY - bounds.top) / bounds.height * tokenCount));
-    const time = frame / frameCount * data.duration_seconds;
-    document.querySelector('#heatmap-hover').textContent = `${data.tokens[token]} · ${time.toFixed(2)} s · cosine ${matrix[frame][token].toFixed(4)}`;
+    const time = windowStart + frame / frameCount * data.duration_seconds;
+    document.querySelector('#heatmap-hover').textContent = `${data.tokens[token]} · ${formatTimestamp(time)} s · cosine ${matrix[frame][token].toFixed(4)}`;
   };
   canvas.onmouseleave = () => {
     document.querySelector('#heatmap-hover').textContent = 'Hover a cell for cosine similarity';

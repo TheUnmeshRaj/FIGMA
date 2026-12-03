@@ -89,17 +89,17 @@
         <section class="lab-section section-wrap" id="retrieve">
           <div class="section-heading">
             <div><div class="eyebrow"><span class="eyebrow-line"></span> INTERACTIVE DEMO</div><h2>Retrieval <em>lab.</em></h2></div>
-            <p class="section-intro">Both directions use the downloaded FIGMA checkpoint and cosine similarity. Add your own audio collection to search; scores below are generated locally for your inputs.</p>
+            <p class="section-intro">Both directions use the downloaded FIGMA checkpoint and raw cosine similarity. Text → Audio scans overlapping windows and reports the best-matching moment in each clip.</p>
           </div>
 
           <div class="lab-grid">
             <article class="lab-card text-audio-card">
-              <div class="lab-card-head"><span class="lab-number">01</span><div><h3>Text → Audio</h3><p>Search your local clip collection</p></div><span class="direction-mark">T → A</span></div>
+              <div class="lab-card-head"><span class="lab-number">01</span><div><h3>Text → Audio</h3><p>Find matching moments in your local clips</p></div><span class="direction-mark">T → A</span></div>
               <div class="dropzone" id="corpus-dropzone">
                 <input id="corpus-files" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,.aac,audio/*" multiple hidden>
                 <div class="upload-mark">＋</div>
                 <div><b>Add audio clips</b><span>Drop files here or <button class="text-button" id="choose-corpus">browse</button></span></div>
-                <small>WAV · MP3 · FLAC · OGG · M4A · up to 20 files, 50 MB each</small>
+                <small>WAV · MP3 · FLAC · OGG · M4A · up to 20 files, 50 MB each · longer clips take longer to index</small>
               </div>
               <div class="corpus-summary"><span><i class="status-dot" id="corpus-dot"></i><b id="corpus-count">0 clips</b> indexed in this session</span><button class="text-button" id="clear-corpus" disabled>Clear</button></div>
               <form id="text-search-form" class="search-form">
@@ -125,11 +125,11 @@
               <div class="results-block" id="text-results" aria-live="polite"></div>
             </article>
           </div>
-          <div class="lab-disclaimer"><span>LOCAL INFERENCE</span><p>No sample results are preloaded. Rankings only appear after the real model processes your audio and text.</p><span id="runtime-summary">10 s · 24 kHz · 512-d</span></div>
+          <div class="lab-disclaimer"><span>LOCAL INFERENCE</span><p>Text → Audio scores overlapping 10-second windows, 5 seconds apart, and reports the best window per clip. Cosine similarity is not confidence; windows are not precise event boundaries.</p><span id="runtime-summary">10 s · 24 kHz · 512-d</span></div>
 
           <div class="alignment-panel" id="alignment-panel">
             <div class="alignment-header"><div><div class="eyebrow"><span class="eyebrow-line"></span> MODEL-PROJECTED FEATURE SIMILARITY</div><h3>Frame-to-token <em>alignment.</em></h3></div><span class="alignment-tag">LIVE MODEL OUTPUT</span></div>
-            <p class="alignment-description">Each cell is the cosine similarity between a MuQ audio frame and an E5 text token after FIGMA’s trained projection heads. Color scales within this audio–text pair; this is a per-input visualization, not an evaluation metric.</p>
+            <p class="alignment-description">Each cell is the cosine similarity between a MuQ audio frame and an E5 text token after FIGMA’s trained projection heads. Color scales within this audio–text pair; this is a per-input visualization, not an evaluation metric. Text → Audio alignment is inspected at the selected window’s offset.</p>
             <div class="heatmap-empty" id="heatmap-empty">Run retrieval, then choose <b>Inspect alignment</b> on a result.</div>
             <div class="heatmap-wrap" id="heatmap-wrap" hidden>
               <div class="heatmap-token-label" id="heatmap-token-label"></div>

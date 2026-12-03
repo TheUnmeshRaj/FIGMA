@@ -23,6 +23,7 @@ UPLOAD_DIR = ROOT / "data" / "uploads"
 CHECKPOINT = Path(os.environ.get("FIGMA_CHECKPOINT", ROOT / "models" / "figma.ckpt"))
 SAMPLE_RATE = 24_000
 CLIP_SECONDS = 10.0
+WINDOW_STRIDE_SECONDS = 5.0
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_CORPUS_FILES = 20
 ALLOWED_EXTENSIONS = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac"}
@@ -32,11 +33,19 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 @dataclass(frozen=True)
+class AudioSegment:
+    start_seconds: float
+    end_seconds: float
+    embedding: torch.Tensor
+
+
+@dataclass(frozen=True)
 class AudioRecord:
     id: str
     name: str
     path: Path
-    embedding: torch.Tensor
+    segments: tuple[AudioSegment, ...]
+    duration_seconds: float
 
 
 @dataclass(frozen=True)
@@ -80,12 +89,13 @@ def _ensure_runtime() -> Runtime:
         return _runtime
 
 
-def _read_waveform(path: Path) -> torch.Tensor:
+def _read_waveform(path: Path, start_seconds: float = 0.0) -> torch.Tensor:
     waveform, _ = librosa.load(
         path,
         sr=SAMPLE_RATE,
         mono=True,
         duration=CLIP_SECONDS,
+        offset=start_seconds,
     )
     if waveform.size == 0:
         raise ValueError(f"No audio samples found in {path.name}.")
@@ -100,6 +110,38 @@ def _read_waveform(path: Path) -> torch.Tensor:
 def _encode_audio(path: Path, runtime: Runtime) -> torch.Tensor:
     waveform = _read_waveform(path).to(runtime.device)
     return runtime.model.encode_audio(waveform).squeeze(0).cpu()
+
+
+def _segment_starts(sample_count: int) -> list[int]:
+    window_samples = int(SAMPLE_RATE * CLIP_SECONDS)
+    stride_samples = int(SAMPLE_RATE * WINDOW_STRIDE_SECONDS)
+    starts = list(range(0, max(1, sample_count - window_samples + 1), stride_samples))
+    while starts[-1] + window_samples < sample_count:
+        starts.append(starts[-1] + stride_samples)
+    return starts
+
+
+def _encode_audio_segments(path: Path, runtime: Runtime) -> tuple[tuple[AudioSegment, ...], float]:
+    waveform, _ = librosa.load(path, sr=SAMPLE_RATE, mono=True)
+    if waveform.size == 0:
+        raise ValueError(f"No audio samples found in {path.name}.")
+
+    window_samples = int(SAMPLE_RATE * CLIP_SECONDS)
+    segments = []
+    for start_sample in _segment_starts(waveform.size):
+        samples = waveform[start_sample:start_sample + window_samples]
+        padded = np.zeros(window_samples, dtype=np.float32)
+        padded[:samples.size] = samples
+        audio = torch.from_numpy(padded).view(1, 1, -1).to(runtime.device)
+        embedding = runtime.model.encode_audio(audio).squeeze(0).cpu()
+        segments.append(
+            AudioSegment(
+                start_seconds=start_sample / SAMPLE_RATE,
+                end_seconds=(start_sample + samples.size) / SAMPLE_RATE,
+                embedding=embedding,
+            )
+        )
+    return tuple(segments), waveform.size / SAMPLE_RATE
 
 
 def _encode_text(texts: list[str], runtime: Runtime) -> torch.Tensor:
@@ -160,19 +202,22 @@ def _rank_audio(query: str, top_k: int, runtime: Runtime) -> list[dict]:
             detail="The local audio corpus is empty. Add audio clips before searching.",
         )
 
-    embeddings = torch.stack([record.embedding for record in records])
-    scores = embeddings @ query_embedding
-    count = min(top_k, len(records))
-    values, indices = torch.topk(scores, count)
-    return [
-        {
-            "id": records[index].id,
-            "name": records[index].name,
-            "score": float(score),
-            "audio_url": f"/api/audio/{records[index].id}",
-        }
-        for score, index in zip(values.tolist(), indices.tolist())
-    ]
+    ranked = []
+    for record in records:
+        segment_scores = torch.stack(
+            [segment.embedding @ query_embedding for segment in record.segments]
+        )
+        best_index = int(segment_scores.argmax().item())
+        best_segment = record.segments[best_index]
+        ranked.append({
+            "id": record.id,
+            "name": record.name,
+            "score": float(segment_scores[best_index]),
+            "segment_start_seconds": best_segment.start_seconds,
+            "segment_end_seconds": best_segment.end_seconds,
+            "audio_url": f"/api/audio/{record.id}",
+        })
+    return sorted(ranked, key=lambda match: match["score"], reverse=True)[:top_k]
 
 
 def _rank_captions(path: Path, captions: list[str], top_k: int, runtime: Runtime) -> list[dict]:
@@ -187,8 +232,13 @@ def _rank_captions(path: Path, captions: list[str], top_k: int, runtime: Runtime
     ]
 
 
-def _encode_alignment(path: Path, text: str, runtime: Runtime) -> dict:
-    waveform = _read_waveform(path).to(runtime.device)
+def _encode_alignment(
+    path: Path,
+    text: str,
+    runtime: Runtime,
+    start_seconds: float = 0.0,
+) -> dict:
+    waveform = _read_waveform(path, start_seconds).to(runtime.device)
     inputs = runtime.tokenizer(
         [text],
         return_tensors="pt",
@@ -205,6 +255,7 @@ def _encode_alignment(path: Path, text: str, runtime: Runtime) -> dict:
         "tokens": tokens,
         "similarities": matrix.float().cpu().tolist(),
         "duration_seconds": CLIP_SECONDS,
+        "start_seconds": start_seconds,
     }
 
 
@@ -254,7 +305,7 @@ async def add_audio(files: list[UploadFile] = File(...)) -> dict:
             saved.append(await _save_upload(upload))
         runtime = await asyncio.to_thread(_ensure_runtime)
         encoded = await run_in_threadpool(
-            lambda: [_encode_audio(path, runtime) for _, path in saved]
+            lambda: [_encode_audio_segments(path, runtime) for _, path in saved]
         )
         encoded_successfully = True
     except (ValueError, OSError) as error:
@@ -266,15 +317,21 @@ async def add_audio(files: list[UploadFile] = File(...)) -> dict:
 
     with _corpus_lock:
         records = []
-        for (name, path), embedding in zip(saved, encoded):
+        for (name, path), (segments, duration_seconds) in zip(saved, encoded):
             record = AudioRecord(
                 id=path.stem,
                 name=name,
                 path=path,
-                embedding=embedding,
+                segments=segments,
+                duration_seconds=duration_seconds,
             )
             _corpus[record.id] = record
-            records.append({"id": record.id, "name": record.name})
+            records.append({
+                "id": record.id,
+                "name": record.name,
+                "segments": len(record.segments),
+                "duration_seconds": record.duration_seconds,
+            })
 
     return {"added": records, "corpus_count": len(_corpus)}
 
@@ -338,11 +395,14 @@ async def retrieve_text(
 async def alignment(
     file: UploadFile = File(...),
     text: str = Form(..., min_length=1, max_length=1000),
+    start_seconds: float = Form(default=0.0, ge=0),
 ) -> dict:
     name, path = await _save_upload(file)
     try:
         runtime = await asyncio.to_thread(_ensure_runtime)
-        result = await run_in_threadpool(_encode_alignment, path, text, runtime)
+        result = await run_in_threadpool(
+            _encode_alignment, path, text, runtime, start_seconds
+        )
     except (ValueError, OSError, RuntimeError) as error:
         raise HTTPException(status_code=400, detail=f"Could not read audio: {error}") from error
     finally:
@@ -354,18 +414,29 @@ async def alignment(
 def list_corpus() -> dict:
     with _corpus_lock:
         clips = [
-            {"id": record.id, "name": record.name}
+            {
+                "id": record.id,
+                "name": record.name,
+                "duration_seconds": record.duration_seconds,
+                "segments": len(record.segments),
+            }
             for record in _corpus.values()
         ]
     return {"clips": clips, "corpus_count": len(clips)}
 
 
 @app.post("/api/alignment/corpus/{audio_id}")
-async def corpus_alignment(audio_id: str, text: str = Form(..., min_length=1, max_length=1000)) -> dict:
+async def corpus_alignment(
+    audio_id: str,
+    text: str = Form(..., min_length=1, max_length=1000),
+    start_seconds: float = Form(default=0.0, ge=0),
+) -> dict:
     with _corpus_lock:
         record = _corpus.get(audio_id)
     if record is None or not record.path.is_file():
         raise HTTPException(status_code=404, detail="Audio clip not found.")
     runtime = await asyncio.to_thread(_ensure_runtime)
-    result = await run_in_threadpool(_encode_alignment, record.path, text, runtime)
+    result = await run_in_threadpool(
+        _encode_alignment, record.path, text, runtime, start_seconds
+    )
     return {"audio_name": record.name, "text": text, **result}
