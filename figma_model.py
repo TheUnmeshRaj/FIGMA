@@ -66,6 +66,7 @@ class Figma(nn.Module):
         with torch.amp.autocast("cuda", enabled=False):
             a_seq = self.muq(wavs).last_hidden_state
         a_clip = a_seq.mean(dim=1)
+        a_clip = a_clip.to(dtype=next(self.audio_proj.parameters()).dtype)
         return F.normalize(self.audio_proj(a_clip), dim=-1, eps=1e-8)
 
     @torch.no_grad()
@@ -73,6 +74,7 @@ class Figma(nn.Module):
         """text_inputs: dict of tokenized tensors -> [B, 512] L2-normalized."""
         t_seq = self.text_encoder(**text_inputs).last_hidden_state
         t_cls = t_seq[:, 0, :]
+        t_cls = t_cls.to(dtype=next(self.text_proj.parameters()).dtype)
         return F.normalize(self.text_proj(t_cls), dim=-1, eps=1e-8)
 
     @torch.no_grad()
@@ -82,6 +84,8 @@ class Figma(nn.Module):
         with torch.amp.autocast("cuda", enabled=False):
             a_seq = self.muq(wavs).last_hidden_state
         t_seq = self.text_encoder(**text_inputs).last_hidden_state
+        a_seq = a_seq.to(dtype=next(self.audio_proj.parameters()).dtype)
+        t_seq = t_seq.to(dtype=next(self.text_proj.parameters()).dtype)
         a_tokens = F.normalize(self.audio_proj(a_seq), dim=-1, eps=1e-8)
         t_tokens = F.normalize(self.text_proj(t_seq), dim=-1, eps=1e-8)
         return torch.matmul(a_tokens, t_tokens.transpose(1, 2))

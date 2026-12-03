@@ -127,6 +127,7 @@ async def _save_upload(upload: UploadFile) -> tuple[str, Path]:
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     path = UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
     total = 0
+    complete = False
     try:
         with path.open("wb") as target:
             while chunk := await upload.read(1024 * 1024):
@@ -137,11 +138,11 @@ async def _save_upload(upload: UploadFile) -> tuple[str, Path]:
                         detail=f"{original_name} exceeds the 50 MiB upload limit.",
                     )
                 target.write(chunk)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
+        complete = True
     finally:
         await upload.close()
+        if not complete:
+            path.unlink(missing_ok=True)
 
     if total == 0:
         path.unlink(missing_ok=True)
@@ -247,6 +248,7 @@ async def add_audio(files: list[UploadFile] = File(...)) -> dict:
         )
 
     saved: list[tuple[str, Path]] = []
+    encoded_successfully = False
     try:
         for upload in files:
             saved.append(await _save_upload(upload))
@@ -254,14 +256,13 @@ async def add_audio(files: list[UploadFile] = File(...)) -> dict:
         encoded = await run_in_threadpool(
             lambda: [_encode_audio(path, runtime) for _, path in saved]
         )
-    except (ValueError, OSError, RuntimeError) as error:
-        for _, path in saved:
-            path.unlink(missing_ok=True)
+        encoded_successfully = True
+    except (ValueError, OSError) as error:
         raise HTTPException(status_code=400, detail=f"Could not read audio: {error}") from error
-    except BaseException:
-        for _, path in saved:
-            path.unlink(missing_ok=True)
-        raise
+    finally:
+        if not encoded_successfully:
+            for _, path in saved:
+                path.unlink(missing_ok=True)
 
     with _corpus_lock:
         records = []
@@ -276,6 +277,16 @@ async def add_audio(files: list[UploadFile] = File(...)) -> dict:
             records.append({"id": record.id, "name": record.name})
 
     return {"added": records, "corpus_count": len(_corpus)}
+
+
+@app.delete("/api/corpus")
+def clear_corpus() -> dict:
+    with _corpus_lock:
+        records = list(_corpus.values())
+        _corpus.clear()
+    for record in records:
+        record.path.unlink(missing_ok=True)
+    return {"cleared": len(records)}
 
 
 @app.get("/api/audio/{audio_id}")
@@ -347,3 +358,14 @@ def list_corpus() -> dict:
             for record in _corpus.values()
         ]
     return {"clips": clips, "corpus_count": len(clips)}
+
+
+@app.post("/api/alignment/corpus/{audio_id}")
+async def corpus_alignment(audio_id: str, text: str = Form(..., min_length=1, max_length=1000)) -> dict:
+    with _corpus_lock:
+        record = _corpus.get(audio_id)
+    if record is None or not record.path.is_file():
+        raise HTTPException(status_code=404, detail="Audio clip not found.")
+    runtime = await asyncio.to_thread(_ensure_runtime)
+    result = await run_in_threadpool(_encode_alignment, record.path, text, runtime)
+    return {"audio_name": record.name, "text": text, **result}

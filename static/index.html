@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111311">
+    <title>FIGMA — Fine-Grained Music Retrieval</title>
+    <link rel="stylesheet" href="/static/styles.css?v=2">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="#overview" aria-label="FIGMA home">
+          <span class="brand-mark">F</span>
+          <span><strong>FIGMA</strong><small>RESEARCH INTERFACE</small></span>
+        </a>
+        <div class="side-label">EXPLORER</div>
+        <nav class="side-nav" aria-label="Main navigation">
+          <a class="nav-link active" href="#overview"><span>01</span> Overview</a>
+          <a class="nav-link" href="#retrieve"><span>02</span> Retrieval lab</a>
+          <a class="nav-link" href="#architecture"><span>03</span> Architecture</a>
+          <a class="nav-link" href="#dataset"><span>04</span> Dataset</a>
+          <a class="nav-link" href="#benchmarks"><span>05</span> Benchmarks</a>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="mini-status"><span class="status-dot" id="sidebar-dot"></span><span id="sidebar-status">Checking local model</span></div>
+          <div class="sidebar-note">Runs on this machine.<br>Audio never leaves localhost.</div>
+          <a class="external-link" href="https://arxiv.org/abs/2606.06615" target="_blank" rel="noreferrer">Read the paper <span>↗</span></a>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div class="breadcrumb">RESEARCH <span>/</span> MUSIC–LANGUAGE</div>
+          <div class="topbar-right">
+            <span class="local-pill"><i></i> LOCAL SESSION</span>
+            <span class="topbar-date">ACL 2026</span>
+          </div>
+        </header>
+
+        <section class="hero section-wrap" id="overview">
+          <div class="hero-copy">
+            <div class="eyebrow"><span class="eyebrow-line"></span> FINE-GRAINED MUSIC RETRIEVAL</div>
+            <h1>Find music by<br><em>what makes it</em> music.</h1>
+            <p class="hero-description">A research demo for retrieving audio from descriptions of tempo, key, chords and rhythm — not just genre and mood.</p>
+            <div class="hero-actions">
+              <a class="button button-primary" href="#retrieve">Open retrieval lab <span>↘</span></a>
+              <button class="button button-quiet" id="load-model-button">Load FIGMA model <span class="button-arrow">→</span></button>
+            </div>
+            <div class="model-state" id="model-state" role="status" aria-live="polite">
+              <span class="status-dot" id="model-dot"></span>
+              <span id="model-status">Checking checkpoint…</span>
+              <span class="state-divider">/</span>
+              <span id="device-label">—</span>
+            </div>
+          </div>
+          <div class="hero-art" aria-label="Conceptual audio and text embedding visualization">
+            <div class="art-caption">SHARED EMBEDDING SPACE <span>512-D</span></div>
+            <div class="orbit orbit-one"></div>
+            <div class="orbit orbit-two"></div>
+            <div class="orbit orbit-three"></div>
+            <div class="art-axis axis-x"></div><div class="art-axis axis-y"></div>
+            <div class="embed-point point-a"><span></span><b>audio</b></div>
+            <div class="embed-point point-t"><span></span><b>text</b></div>
+            <div class="embed-point point-m"><span></span><b>music</b></div>
+            <div class="art-coordinates">FIGMA / EMBEDDINGS<br>GLOBAL ALIGNMENT</div>
+            <div class="art-side-note">FIG. 01 <span>CONCEPTUAL</span></div>
+          </div>
+          <div class="hero-foot">
+            <span>01 — RESEARCH QUESTION</span>
+            <p>Can a model connect <b>specific words</b> to <b>specific moments</b> in music?</p>
+            <span class="hero-foot-right">ANAND ET AL. · ACL 2026</span>
+          </div>
+        </section>
+
+        <section class="contribution-section section-wrap">
+          <div class="section-heading">
+            <div><div class="eyebrow"><span class="eyebrow-line"></span> THE CONTRIBUTION</div><h2>Global meaning.<br><em>Local detail.</em></h2></div>
+            <p class="section-intro">Standard contrastive retrieval compresses a track and its caption to one vector each. FIGMA adds frame-to-token learning, preserving correspondences like a beat pattern ↔ “4/4” or harmony ↔ “F minor”.</p>
+          </div>
+          <div class="contribution-grid">
+            <article class="contribution-card"><span class="card-index">01 / LIMITATION</span><h3>Long captions go unheard.</h3><p>Prior models can saturate after roughly 40–50 caption tokens, leaving fine-grained musical detail underused.</p><span class="card-foot">TOKEN SATURATION</span></article>
+            <article class="contribution-card contribution-accent"><span class="card-index">02 / METHOD</span><h3>Align moments to words.</h3><p>A multi-view contrastive objective trains global audio–text retrieval alongside frame-level, token-wise correspondence.</p><span class="card-foot">MULTI-VIEW CONTRASTIVE LOSS</span></article>
+            <article class="contribution-card"><span class="card-index">03 / RESOURCE</span><h3>Describe the structure.</h3><p>FGMCaps pairs music with captions covering chord, tempo, beat, key and broader musical context.</p><span class="card-foot">380K TRAINING PAIRS</span></article>
+          </div>
+          <div class="citation-strip"><span>PROJECT SUMMARY</span><p>FIGMA freezes pretrained MuQ and E5 encoders and trains lightweight projection heads in a shared 512-dimensional space.</p><a href="https://nishitanand.github.io/figma-website" target="_blank" rel="noreferrer">Project page ↗</a></div>
+        </section>
+
+        <section class="lab-section section-wrap" id="retrieve">
+          <div class="section-heading">
+            <div><div class="eyebrow"><span class="eyebrow-line"></span> INTERACTIVE DEMO</div><h2>Retrieval <em>lab.</em></h2></div>
+            <p class="section-intro">Both directions use the downloaded FIGMA checkpoint and cosine similarity. Add your own audio collection to search; scores below are generated locally for your inputs.</p>
+          </div>
+
+          <div class="lab-grid">
+            <article class="lab-card text-audio-card">
+              <div class="lab-card-head"><span class="lab-number">01</span><div><h3>Text → Audio</h3><p>Search your local clip collection</p></div><span class="direction-mark">T → A</span></div>
+              <div class="dropzone" id="corpus-dropzone">
+                <input id="corpus-files" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,.aac,audio/*" multiple hidden>
+                <div class="upload-mark">＋</div>
+                <div><b>Add audio clips</b><span>Drop files here or <button class="text-button" id="choose-corpus">browse</button></span></div>
+                <small>WAV · MP3 · FLAC · OGG · M4A · up to 20 files, 50 MB each</small>
+              </div>
+              <div class="corpus-summary"><span><i class="status-dot" id="corpus-dot"></i><b id="corpus-count">0 clips</b> indexed in this session</span><button class="text-button" id="clear-corpus" disabled>Clear</button></div>
+              <form id="text-search-form" class="search-form">
+                <label for="text-query">DESCRIBE THE SOUND</label>
+                <textarea id="text-query" rows="3" maxlength="1000" placeholder="A laid-back jazz quartet in F minor, with brushed drums and a steady 92 BPM swing…"></textarea>
+                <div class="form-footer"><span>Try specifying tempo, key, time signature or chords.</span><button class="button button-primary button-small" type="submit">Search audio <span>↗</span></button></div>
+              </form>
+              <div class="results-block" id="audio-results" aria-live="polite"></div>
+            </article>
+
+            <article class="lab-card audio-text-card">
+              <div class="lab-card-head"><span class="lab-number">02</span><div><h3>Audio → Text</h3><p>Rank descriptions for an uploaded clip</p></div><span class="direction-mark">A → T</span></div>
+              <label class="file-picker" for="query-audio">
+                <input id="query-audio" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,.aac,audio/*">
+                <span class="file-picker-icon">↑</span><span><b id="audio-file-name">Choose an audio clip</b><small>First 10 seconds · 24 kHz mono inference</small></span>
+                <span class="file-picker-action">BROWSE</span>
+              </label>
+              <form id="audio-search-form" class="search-form">
+                <label for="candidate-captions">CANDIDATE CAPTIONS <span>ONE PER LINE</span></label>
+                <textarea id="candidate-captions" rows="6" maxlength="16000" placeholder="A mellow piano ballad in a minor key, with a slow and steady pulse.&#10;An upbeat funk groove with syncopated bass and punchy drums.&#10;A bright acoustic guitar melody over a moderate 4/4 rhythm."></textarea>
+                <div class="form-footer"><span>Similarity is relative to the captions you provide.</span><button class="button button-primary button-small" type="submit">Rank captions <span>↗</span></button></div>
+              </form>
+              <div class="results-block" id="text-results" aria-live="polite"></div>
+            </article>
+          </div>
+          <div class="lab-disclaimer"><span>LOCAL INFERENCE</span><p>No sample results are preloaded. Rankings only appear after the real model processes your audio and text.</p><span id="runtime-summary">10 s · 24 kHz · 512-d</span></div>
+
+          <div class="alignment-panel" id="alignment-panel">
+            <div class="alignment-header"><div><div class="eyebrow"><span class="eyebrow-line"></span> MODEL-PROJECTED FEATURE SIMILARITY</div><h3>Frame-to-token <em>alignment.</em></h3></div><span class="alignment-tag">LIVE MODEL OUTPUT</span></div>
+            <p class="alignment-description">Each cell is the cosine similarity between a MuQ audio frame and an E5 text token after FIGMA’s trained projection heads. Color scales within this audio–text pair; this is a per-input visualization, not an evaluation metric.</p>
+            <div class="heatmap-empty" id="heatmap-empty">Run retrieval, then choose <b>Inspect alignment</b> on a result.</div>
+            <div class="heatmap-wrap" id="heatmap-wrap" hidden>
+              <div class="heatmap-token-label" id="heatmap-token-label"></div>
+              <div class="heatmap-plot"><canvas id="heatmap-canvas" aria-label="Frame-to-token cosine similarity heatmap"></canvas><div class="heatmap-axis"><span>0 s</span><span>5 s</span><span>10 s</span></div></div>
+              <div class="heatmap-scale"><span>lower</span><i></i><span>higher</span><span class="heatmap-hover" id="heatmap-hover">Hover a cell for cosine similarity</span></div>
+            </div>
+            <div class="heatmap-loading" id="heatmap-loading" hidden>Computing alignment with FIGMA…</div>
+          </div>
+        </section>
+
+        <section class="architecture-section section-wrap" id="architecture">
+          <div class="section-heading">
+            <div><div class="eyebrow"><span class="eyebrow-line"></span> MODEL ANATOMY</div><h2>Two frozen encoders.<br><em>One shared space.</em></h2></div>
+            <p class="section-intro">MuQ and multilingual E5 remain frozen. Two small Transformer projection heads learn to align music with language at global and frame/token scales.</p>
+          </div>
+          <div class="architecture-figure">
+            <div class="arch-input"><span class="arch-glyph audio-glyph">∿</span><b>10 s audio</b><small>24 kHz · mono</small></div>
+            <div class="arch-connector"><i></i><span>waveform</span></div>
+            <div class="arch-encoder audio-encoder"><span class="arch-type">FROZEN ENCODER</span><b>MuQ</b><small>Music self-supervised<br>features · 1024-d</small><span class="arch-feature-strip"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+            <div class="arch-connector"><i></i><span>250 frames</span></div>
+            <div class="arch-projector"><span class="arch-type">TRAINED PROJECTOR</span><b>Audio head</b><small>2 × Transformer<br>+ linear · 512-d</small></div>
+            <div class="arch-shared"><span>SHARED SPACE</span><b>512</b><small>normalized</small><div class="shared-dots"><i></i><i></i><i></i><i></i><i></i></div></div>
+            <div class="arch-projector text-projector"><span class="arch-type">TRAINED PROJECTOR</span><b>Text head</b><small>2 × Transformer<br>+ linear · 512-d</small></div>
+            <div class="arch-connector reverse"><i></i><span>128 tokens</span></div>
+            <div class="arch-encoder text-encoder"><span class="arch-type">FROZEN ENCODER</span><b>E5 Large</b><small>Multilingual text<br>features · 1024-d</small><span class="arch-feature-strip"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+            <div class="arch-connector reverse"><i></i><span>caption</span></div>
+            <div class="arch-input"><span class="arch-glyph text-glyph">T</span><b>Text query</b><small>max. 128 tokens</small></div>
+          </div>
+          <div class="objective-row"><div><span>GLOBAL VIEW</span><p>Mean-pooled audio ↔ E5 [CLS] embeddings</p></div><span class="objective-plus">+</span><div><span>FRAME-LEVEL VIEW</span><p>Per-frame ↔ per-token contrastive alignment</p></div><span class="objective-equals">→</span><div class="objective-result"><span>RETRIEVAL</span><p>Cosine similarity · bidirectional</p></div></div>
+          <div class="architecture-note"><span>INFERENCE SCOPE</span><p>This demo uses the released checkpoint. Retrieval scores use global embeddings; the heatmap separately exposes projected frame/token cosine similarities.</p></div>
+        </section>
+
+        <section class="dataset-section section-wrap" id="dataset">
+          <div class="section-heading">
+            <div><div class="eyebrow"><span class="eyebrow-line"></span> DATA</div><h2>FGMCaps, <em>in focus.</em></h2></div>
+            <p class="section-intro">A benchmark built to describe music structurally, with natural-language captions grounded in extracted musical attributes.</p>
+          </div>
+          <div class="dataset-overview">
+            <div class="dataset-stat"><span>TRAINING PAIRS</span><b>380,878</b><small>Paper-reported</small></div>
+            <div class="dataset-stat"><span>TEST PAIRS</span><b>10,000</b><small>Public benchmark split</small></div>
+            <div class="dataset-stat"><span>ATTRIBUTE FAMILIES</span><b>06</b><small>Chord · tempo · beat · key · genre · mood</small></div>
+            <div class="dataset-stat"><span>DATA SOURCES</span><b>04</b><small>MTG-Jamendo · Music4All · JamendoMaxCaps · MusicBench</small></div>
+          </div>
+          <div class="dataset-explorer">
+            <div class="dataset-explorer-head"><div><span class="eyebrow"><span class="eyebrow-line"></span> YOUR LOCAL COLLECTION</span><h3>Clip explorer</h3></div><span class="explorer-count" id="explorer-count">0 indexed</span></div>
+            <div class="explorer-empty" id="explorer-empty">Add audio in the retrieval lab to inspect the clips indexed in this session.</div>
+            <div class="explorer-list" id="explorer-list"></div>
+            <div class="dataset-licence"><span>DATASET ACCESS</span><p>The public test set is hosted on Hugging Face (CC BY-NC-SA 4.0). It is not downloaded by this app. Local exploration uses only audio you choose to upload.</p><a href="https://huggingface.co/datasets/nishitanand/FGMCaps-benchmark" target="_blank" rel="noreferrer">Open dataset ↗</a></div>
+          </div>
+        </section>
+
+        <section class="benchmark-section section-wrap" id="benchmarks">
+          <div class="section-heading">
+            <div><div class="eyebrow"><span class="eyebrow-line"></span> REPORTED EVALUATION</div><h2>Research results,<br><em>not local scores.</em></h2></div>
+            <p class="section-intro">Recall@1 from the paper’s test-set evaluation. These values are reported results, not metrics generated by this local demo.</p>
+          </div>
+          <div class="benchmark-toolbar"><div class="benchmark-tabs"><button class="benchmark-tab active" data-benchmark="musicbench">MusicBench</button><button class="benchmark-tab" data-benchmark="fmacaps">FMACaps-Eval</button></div><span class="reported-badge"><i></i> PAPER-REPORTED R@1 (%)</span></div>
+          <div class="benchmark-grid">
+            <div class="chart-panel"><div class="chart-title"><div><span>TEXT → AUDIO</span><h3>Recall@1</h3></div><span class="chart-unit">%</span></div><div class="bar-chart" id="t2a-chart"></div></div>
+            <div class="chart-panel"><div class="chart-title"><div><span>AUDIO → TEXT</span><h3>Recall@1</h3></div><span class="chart-unit">%</span></div><div class="bar-chart" id="a2t-chart"></div></div>
+          </div>
+          <div class="benchmark-callout"><span class="callout-index">FIGMA × CLAP</span><p id="benchmark-summary">On MusicBench, FIGMA reports 34.52% T2A R@1 versus 25.38% for LAION-CLAP (Music).</p><span class="comparison-note">Paper comparison · same benchmark</span></div>
+          <div class="benchmark-source"><span>SOURCE & METHOD</span><p>Reported in Anand et al., <i>FIGMA: Towards FIne-Grained Music retrievAl</i>, Tables 2–3. Recall@K measures the percentage of queries with the paired item in the top K. This interface does not reproduce the benchmark evaluation.</p><a href="https://arxiv.org/html/2606.06615" target="_blank" rel="noreferrer">Paper tables ↗</a></div>
+        </section>
+
+        <footer class="footer"><a class="footer-brand" href="#overview">FIGMA <span>/ LOCAL RESEARCH DEMO</span></a><span>Model checkpoint: nishitanand/FIGMA · CC BY-NC 4.0</span><a href="https://github.com/nishitanand/FIGMA" target="_blank" rel="noreferrer">Source repository ↗</a></footer>
+      </main>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

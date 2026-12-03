@@ -1,77 +1,111 @@
-# FIGMA: Towards FIne-Grained Music retrievAl (ACL 2026)
+# FIGMA: Towards FIne-Grained Music retrievAl
 
-**Accepted to ACL 2026.**
+This repository contains the authors' inference implementation and a local web
+demonstration for the FIGMA model. FIGMA retrieves music from detailed natural
+language descriptions that can specify tempo, key, chord progression, and beat
+structure as well as genre and mood.
 
-FIGMA retrieves music from natural-language descriptions that specify **fine-grained
-musical attributes** — tempo, key, chord progression, beat/time signature — in
-addition to high-level attributes like genre and mood. This repository contains the
-**inference code** for the trained FIGMA model.
+- **Paper:** [arXiv:2606.06615](https://arxiv.org/abs/2606.06615)
+- **Project page:** [nishitanand.github.io/figma-website](https://nishitanand.github.io/figma-website)
+- **Official checkpoint:** [nishitanand/FIGMA](https://huggingface.co/nishitanand/FIGMA)
+- **FGMCaps benchmark:** [nishitanand/FGMCaps-benchmark](https://huggingface.co/datasets/nishitanand/FGMCaps-benchmark)
 
-- 📄 **Paper:** https://arxiv.org/abs/2606.06615
-- 🌐 **Project page:** https://nishitanand.github.io/figma-website
-- 🤗 **Model:** https://huggingface.co/nishitanand/FIGMA
-- 🎵 **Benchmark:** https://huggingface.co/datasets/nishitanand/FGMCaps-benchmark
-- 📚 **Data:** https://huggingface.co/datasets/nishitanand/FGMCaps-data
+## What is included
 
-## Installation
+- The original command-line inference pipeline in `inference.py`.
+- The original FIGMA model implementation in `figma_model.py`, with an added
+  frame-to-token similarity method for visualizing the trained projection heads.
+- A FastAPI-backed, dark-themed local research interface in `web_app.py` and
+  `static/`.
+- A helper that downloads the official checkpoint to `models/figma.ckpt`.
 
-```bash
-pip install -r requirements.txt
-# MuQ is installed via:
-pip3 install muq
+The clone does not include model weights or audio. The official checkpoint is
+about 3.84 GB. The first model load also downloads the pretrained MuQ and E5
+encoder files from Hugging Face.
+
+## Windows setup
+
+Python 3.12 or newer is recommended. In PowerShell, from the repository folder:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe download_model.py
+.\.venv\Scripts\python.exe -m uvicorn web_app:app --host 127.0.0.1 --port 8000
 ```
 
-The first run downloads the MuQ and E5 encoder definitions from HuggingFace. The
-FIGMA checkpoint bundles the trained weights.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). If using a different
+Python launcher or environment, run the same commands with that environment's
+Python executable. Set `FIGMA_CHECKPOINT` to use a checkpoint at another path.
 
-## Get the checkpoint
+Checkpoint use is restricted to **non-commercial research** under CC BY-NC 4.0.
+The benchmark dataset is separately licensed CC BY-NC-SA 4.0. Review both
+licenses and attribute MuQ and E5 before using the model or data.
 
-Download the packaged checkpoint from the model repo:
+## Demonstrating retrieval
 
-```python
-from huggingface_hub import hf_hub_download
-ckpt = hf_hub_download(repo_id="nishitanand/FIGMA", filename="figma.ckpt")
+1. Select **Load FIGMA model** and wait for the real checkpoint and encoders to
+   initialize. The status shows the inference device.
+2. Under **Text → Audio**, add up to 20 local audio clips (50 MiB each). Enter a
+   musical description and search. Results are ranked by cosine similarity
+   between FIGMA's actual text and audio embeddings; each result can be played.
+3. Under **Audio → Text**, upload a clip and enter at least two candidate
+   descriptions, one per line. FIGMA ranks those descriptions against the
+   uploaded audio. Similarities are relative to the candidates supplied.
+4. Choose **Inspect alignment** on a result to display the actual projected
+   MuQ-frame × E5-token cosine similarities. The heatmap is a model-feature
+   visualization, not an evaluation score or ground-truth annotation.
+
+The demo analyzes the first 10 seconds of each clip, converted to mono 24 kHz.
+The uploaded collection is held in the running process and is cleared on server
+restart. Audio is stored temporarily in the repository's ignored `data/`
+directory and is only served by the local app.
+
+## Architecture
+
+FIGMA uses frozen MuQ audio and multilingual E5 text encoders. Two projection
+heads—each two Transformer encoder layers followed by a linear map—project
+features to a shared 512-dimensional space. Retrieval uses normalized global
+embeddings (mean-pooled audio frames and the E5 `[CLS]` token). Training also
+uses frame-level audio and token-level text features in a multi-view contrastive
+objective. The inference repository does not include the training pipeline.
+
+The interface's alignment view applies the released projection heads to the
+encoder sequences and displays their pairwise cosine similarities. Local
+retrieval scores and this heatmap are computed from the checkpoint and user
+inputs; cosine similarity is not a calibrated probability.
+
+## Paper-reported results
+
+The benchmark charts in the interface are **reported paper values**, not
+results generated on the local machine. The paper reports the following R@1:
+
+| Benchmark | Direction | FIGMA | LAION-CLAP (Music) |
+| --- | --- | ---: | ---: |
+| MusicBench | Text → Audio | 34.52% | 25.38% |
+| MusicBench | Audio → Text | 39.09% | 25.38% |
+| FMACaps-Eval | Text → Audio | 13.00% | 2.60% |
+| FMACaps-Eval | Audio → Text | 13.20% | 3.00% |
+
+These are cited from the paper's MusicBench and FMACaps-Eval result tables.
+The local demo does not download the benchmark corpus or implement LAION-CLAP;
+the FIGMA-vs-CLAP view is therefore a paper-reported comparison only.
+
+FGMCaps contains 380,878 training pairs and a 10,000-pair test set, with
+descriptions of chord, tempo, beat, key, genre, and mood. The public benchmark
+is hosted as Parquet on Hugging Face and is not downloaded by this application.
+Local clip exploration displays only files uploaded by the presenter.
+
+## Command-line inference
+
+```powershell
+.\.venv\Scripts\python.exe inference.py --checkpoint .\models\figma.ckpt `
+  --audio_dir .\clips --query "A song in F minor at 120 BPM in 4/4 time" --topk 5
 ```
 
-## Inference
-
-**Command line — text → audio retrieval over a folder of clips:**
-
-```bash
-python inference.py --checkpoint figma.ckpt \
-    --audio_dir ./clips \
-    --query "a song in F minor at 120 BPM in 4/4 time" \
-    --topk 5
-```
-
-**Command line — dump audio embeddings:**
-
-```bash
-python inference.py --checkpoint figma.ckpt --audio_dir ./clips --save_embeddings emb.pt
-```
-
-**Programmatic:**
-
-```python
-import torch, librosa
-from figma_model import Figma, get_tokenizer
-
-device = "cuda"
-model = Figma.from_checkpoint("figma.ckpt", device=device)
-tok = get_tokenizer()
-
-# text embedding
-t = tok(["a jazzy track in C major at 90 bpm"], return_tensors="pt",
-        padding="max_length", truncation=True, max_length=128).to(device)
-text_emb = model.encode_text(t)                       # [1, 512]
-
-# audio embedding (24 kHz mono -> [B, 1, samples])
-wav, _ = librosa.load("clip.wav", sr=24000)
-wav = torch.tensor(wav)[None, None].to(device)
-audio_emb = model.encode_audio(wav)                   # [1, 512]
-
-score = (audio_emb @ text_emb.T).item()               # cosine similarity
-```
+Programmatic inference is also available through `Figma.from_checkpoint`,
+`Figma.encode_text`, and `Figma.encode_audio` in `figma_model.py`.
 
 ## Citation
 
@@ -87,7 +121,6 @@ score = (audio_emb @ text_emb.T).item()               # cosine similarity
 
 ## License
 
-The **code** in this repository is released under the MIT License (see `LICENSE`).
-The **model checkpoint** is released for **non-commercial research use** under
-**CC BY-NC 4.0**, because it bundles the MuQ encoder (weights CC BY-NC 4.0); E5 is
-MIT. Please cite the paper and attribute MuQ and E5.
+The original repository code is MIT-licensed. The model checkpoint is
+non-commercial research use under CC BY-NC 4.0 because it bundles MuQ weights;
+E5 is MIT-licensed. The FGMCaps benchmark has a separate CC BY-NC-SA 4.0 license.
