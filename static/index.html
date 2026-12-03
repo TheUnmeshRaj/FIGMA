@@ -95,13 +95,27 @@
           <div class="lab-grid">
             <article class="lab-card text-audio-card">
               <div class="lab-card-head"><span class="lab-number">01</span><div><h3>Text → Audio</h3><p>Find matching moments in your local clips</p></div><span class="direction-mark">T → A</span></div>
-              <div class="dropzone" id="corpus-dropzone">
-                <input id="corpus-files" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,.aac,audio/*" multiple hidden>
-                <div class="upload-mark">＋</div>
-                <div><b>Add audio clips</b><span>Drop files here or <button class="text-button" id="choose-corpus">browse</button></span></div>
-                <small>WAV · MP3 · FLAC · OGG · M4A · up to 20 files, 50 MB each · longer clips take longer to index</small>
+              <div class="retrieval-mode" role="group" aria-label="Text to audio search mode">
+                <button class="active" type="button" data-search-mode="collection" aria-pressed="true">Search collection</button>
+                <button type="button" data-search-mode="single" aria-pressed="false">Find in one clip</button>
               </div>
-              <div class="corpus-summary"><span><i class="status-dot" id="corpus-dot"></i><b id="corpus-count">0 clips</b> indexed in this session</span><button class="text-button" id="clear-corpus" disabled>Clear</button></div>
+              <div id="collection-controls">
+                <div class="dropzone" id="corpus-dropzone">
+                  <input id="corpus-files" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,.aac,audio/*" multiple hidden>
+                  <div class="upload-mark">＋</div>
+                  <div><b>Add audio clips</b><span>Drop files here or <button class="text-button" id="choose-corpus">browse</button></span></div>
+                  <small>WAV · MP3 · FLAC · OGG · M4A · up to 20 files, 50 MB each · longer clips take longer to index</small>
+                </div>
+                <div class="corpus-summary"><span><i class="status-dot" id="corpus-dot"></i><b id="corpus-count">0 clips</b> indexed in this session</span><button class="text-button" id="clear-corpus" disabled>Clear</button></div>
+              </div>
+              <div id="locator-controls" hidden>
+                <label class="file-picker" for="locator-file">
+                  <input id="locator-file" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,.aac,audio/*">
+                  <span class="file-picker-icon">↑</span><span><b id="locator-file-name">Choose one audio file</b><small id="locator-file-status">Index its 10-second windows, then describe the sound to find.</small></span>
+                  <span class="file-picker-action">BROWSE</span>
+                </label>
+                <div class="corpus-summary"><span><i class="status-dot" id="locator-dot"></i><span id="locator-index-status">No single clip indexed</span></span><button class="text-button" id="clear-locator" disabled>Clear file</button></div>
+              </div>
               <form id="text-search-form" class="search-form">
                 <label for="text-query">DESCRIBE THE SOUND</label>
                 <textarea id="text-query" rows="3" maxlength="1000" placeholder="A laid-back jazz quartet in F minor, with brushed drums and a steady 92 BPM swing…"></textarea>
@@ -125,7 +139,7 @@
               <div class="results-block" id="text-results" aria-live="polite"></div>
             </article>
           </div>
-          <div class="lab-disclaimer"><span>LOCAL INFERENCE</span><p>Text → Audio scores overlapping 10-second windows, 5 seconds apart, and reports the best window per clip. Cosine similarity is not confidence; windows are not precise event boundaries.</p><span id="runtime-summary">10 s · 24 kHz · 512-d</span></div>
+          <div class="lab-disclaimer"><span>LOCAL INFERENCE</span><p>Text → Audio scores overlapping 10-second windows, 5 seconds apart. Collection mode returns the best window per clip; single-clip mode ranks up to five strongest non-overlapping windows. Cosine similarity is not confidence or precise event boundaries.</p><span id="runtime-summary">10 s · 24 kHz · 512-d</span></div>
 
           <div class="alignment-panel" id="alignment-panel">
             <div class="alignment-header"><div><div class="eyebrow"><span class="eyebrow-line"></span> MODEL-PROJECTED FEATURE SIMILARITY</div><h3>Frame-to-token <em>alignment.</em></h3></div><span class="alignment-tag">LIVE MODEL OUTPUT</span></div>

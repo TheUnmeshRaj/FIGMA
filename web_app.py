@@ -58,12 +58,14 @@ class Runtime:
 _runtime: Runtime | None = None
 _runtime_lock = threading.Lock()
 _corpus: dict[str, AudioRecord] = {}
+_locator_record: AudioRecord | None = None
 _corpus_lock = threading.RLock()
 
 
 class TextSearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=1000)
     top_k: int = Field(default=5, ge=1, le=20)
+    audio_id: str | None = None
 
 
 def _ensure_runtime() -> Runtime:
@@ -216,8 +218,45 @@ def _rank_audio(query: str, top_k: int, runtime: Runtime) -> list[dict]:
             "segment_start_seconds": best_segment.start_seconds,
             "segment_end_seconds": best_segment.end_seconds,
             "audio_url": f"/api/audio/{record.id}",
+            "alignment_url": f"/api/alignment/corpus/{record.id}",
         })
     return sorted(ranked, key=lambda match: match["score"], reverse=True)[:top_k]
+
+
+def _rank_record_segments(
+    query: str, record: AudioRecord, top_k: int, runtime: Runtime
+) -> list[dict]:
+    query_embedding = _encode_text([query], runtime)[0]
+    scores = torch.stack(
+        [segment.embedding @ query_embedding for segment in record.segments]
+    )
+    ranked_indices = torch.argsort(scores, descending=True).tolist()
+    selected_indices: list[int] = []
+    for index in ranked_indices:
+        candidate = record.segments[index]
+        overlaps = any(
+            max(candidate.start_seconds, selected.start_seconds)
+            < min(candidate.end_seconds, selected.end_seconds)
+            for selected in (
+                record.segments[selected_index] for selected_index in selected_indices
+            )
+        )
+        if not overlaps:
+            selected_indices.append(index)
+        if len(selected_indices) == top_k:
+            break
+    return [
+        {
+            "id": record.id,
+            "name": record.name,
+            "score": float(scores[index]),
+            "segment_start_seconds": record.segments[index].start_seconds,
+            "segment_end_seconds": record.segments[index].end_seconds,
+            "audio_url": f"/api/locate/audio/{record.id}",
+            "alignment_url": f"/api/alignment/locate/{record.id}",
+        }
+        for index in selected_indices
+    ]
 
 
 def _rank_captions(path: Path, captions: list[str], top_k: int, runtime: Runtime) -> list[dict]:
@@ -346,6 +385,101 @@ def clear_corpus() -> dict:
     return {"cleared": len(records)}
 
 
+@app.post("/api/locate")
+async def index_locator_audio(file: UploadFile = File(...)) -> dict:
+    global _locator_record
+
+    name, path = await _save_upload(file)
+    indexed = False
+    try:
+        runtime = await asyncio.to_thread(_ensure_runtime)
+        segments, duration_seconds = await run_in_threadpool(
+            _encode_audio_segments, path, runtime
+        )
+        indexed = True
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except (ValueError, OSError, RuntimeError) as error:
+        raise HTTPException(
+            status_code=400, detail=f"Could not index audio: {error}"
+        ) from error
+    finally:
+        if not indexed:
+            path.unlink(missing_ok=True)
+
+    record = AudioRecord(
+        id=path.stem,
+        name=name,
+        path=path,
+        segments=segments,
+        duration_seconds=duration_seconds,
+    )
+    with _corpus_lock:
+        previous_record = _locator_record
+        _locator_record = record
+    if previous_record is not None:
+        previous_record.path.unlink(missing_ok=True)
+    return {
+        "id": record.id,
+        "name": record.name,
+        "duration_seconds": record.duration_seconds,
+        "segments": len(record.segments),
+    }
+
+
+@app.get("/api/locate")
+def locator_status() -> dict:
+    with _corpus_lock:
+        record = _locator_record
+    if record is None or not record.path.is_file():
+        return {"clip": None}
+    return {
+        "clip": {
+            "id": record.id,
+            "name": record.name,
+            "duration_seconds": record.duration_seconds,
+            "segments": len(record.segments),
+        }
+    }
+
+
+@app.delete("/api/locate")
+def clear_locator_audio() -> dict:
+    global _locator_record
+
+    with _corpus_lock:
+        record = _locator_record
+        _locator_record = None
+    if record is not None:
+        record.path.unlink(missing_ok=True)
+    return {"cleared": record is not None}
+
+
+@app.get("/api/locate/audio/{audio_id}")
+def get_locator_audio(audio_id: str) -> FileResponse:
+    with _corpus_lock:
+        record = _locator_record
+    if record is None or record.id != audio_id or not record.path.is_file():
+        raise HTTPException(status_code=404, detail="Audio clip not found.")
+    return FileResponse(record.path, filename=record.name)
+
+
+@app.post("/api/retrieve/segments")
+async def retrieve_segments(request: TextSearchRequest) -> dict:
+    with _corpus_lock:
+        record = _locator_record
+    if record is None or record.id != request.audio_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Choose and index one audio file before searching for a segment.",
+        )
+    runtime = await asyncio.to_thread(_ensure_runtime)
+    matches = await run_in_threadpool(
+        _rank_record_segments, request.query, record, request.top_k, runtime
+    )
+    return {"query": request.query, "matches": matches, "source": "local"}
+
+
 @app.get("/api/audio/{audio_id}")
 def get_audio(audio_id: str) -> FileResponse:
     with _corpus_lock:
@@ -435,6 +569,25 @@ async def corpus_alignment(
         record = _corpus.get(audio_id)
     if record is None or not record.path.is_file():
         raise HTTPException(status_code=404, detail="Audio clip not found.")
+    runtime = await asyncio.to_thread(_ensure_runtime)
+    result = await run_in_threadpool(
+        _encode_alignment, record.path, text, runtime, start_seconds
+    )
+    return {"audio_name": record.name, "text": text, **result}
+
+
+@app.post("/api/alignment/locate/{audio_id}")
+async def locator_alignment(
+    audio_id: str,
+    text: str = Form(..., min_length=1, max_length=1000),
+    start_seconds: float = Form(default=0.0, ge=0),
+) -> dict:
+    with _corpus_lock:
+        record = _locator_record
+    if record is None or record.id != audio_id or not record.path.is_file():
+        raise HTTPException(status_code=404, detail="Audio clip not found.")
+    if start_seconds > record.duration_seconds:
+        raise HTTPException(status_code=422, detail="Segment start is outside the clip.")
     runtime = await asyncio.to_thread(_ensure_runtime)
     result = await run_in_threadpool(
         _encode_alignment, record.path, text, runtime, start_seconds

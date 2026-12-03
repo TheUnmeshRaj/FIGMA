@@ -132,6 +132,10 @@ h1 em, h2 em, .alignment-header h3 em { color: var(--lime); font-style: normal; 
 .lab-card-head h3 { margin: 0 0 4px; font: 600 17px var(--display); }
 .lab-card-head p { margin: 0; color: #7e857a; font-size: 11px; }
 .lab-card-head .direction-mark { margin-left: auto; color: #75806b; font-size: 9px; }
+.retrieval-mode { display: flex; gap: 5px; margin: 15px 0 2px; padding: 4px; border: 1px solid #2d342b; background: #121511; }
+.retrieval-mode button { flex: 1; padding: 8px 10px; border: 1px solid transparent; background: transparent; color: #7d8578; cursor: pointer; font: 9px var(--mono); transition: color .2s, background .2s, border-color .2s; }
+.retrieval-mode button:hover { color: #cbd0c4; }
+.retrieval-mode button.active { border-color: #3a4434; background: #20251c; color: var(--lime); }
 .dropzone { min-height: 118px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 15px 0 0; padding: 13px; border: 1px dashed #3b4438; background: #141714; cursor: pointer; transition: border-color .2s, background .2s; }
 .dropzone:hover, .dropzone.drag-over { border-color: var(--lime); background: #1c2119; }
 .upload-mark { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid #3a4434; border-radius: 50%; color: var(--lime); font-size: 18px; }

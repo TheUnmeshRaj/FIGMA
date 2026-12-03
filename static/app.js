@@ -46,6 +46,8 @@ const benchmarkResults = {
 let currentBenchmark = 'musicbench';
 let toastTimer;
 let currentAudioFile = null;
+let locatorRecord = null;
+let textAudioMode = 'collection';
 
 function showToast(message, isError = false) {
   const toast = document.querySelector('#toast');
@@ -135,8 +137,8 @@ function renderAudioMatches(data) {
     const width = Math.max(2, Math.min(100, Math.abs(match.score) / maximum * 100));
     return `<div class="result-row">
       <span class="result-rank">${String(index + 1).padStart(2, '0')}</span>
-      <div class="result-info"><div class="result-name" title="${escapeHtml(match.name)}">${escapeHtml(match.name)}</div><div class="result-segment">Best window ${formatTimestamp(match.segment_start_seconds)}–${formatTimestamp(match.segment_end_seconds)}</div><div class="score-track"><i style="width:${width}%"></i></div><div class="result-score">cosine ${scoreLabel(match.score)} · not confidence</div></div>
-      <div class="result-actions"><audio controls preload="none" data-start="${match.segment_start_seconds}" data-end="${match.segment_end_seconds}" src="${match.audio_url}"></audio><button class="alignment-link" data-audio-url="${match.audio_url}" data-start="${match.segment_start_seconds}" data-text="${escapeHtml(data.query)}">Inspect alignment</button></div>
+      <div class="result-info"><div class="result-name" title="${escapeHtml(match.name)}">${escapeHtml(match.name)}</div><div class="result-segment">Match window ${formatTimestamp(match.segment_start_seconds)}–${formatTimestamp(match.segment_end_seconds)}</div><div class="score-track"><i style="width:${width}%"></i></div><div class="result-score">cosine ${scoreLabel(match.score)} · not confidence</div></div>
+      <div class="result-actions"><audio controls preload="none" data-start="${match.segment_start_seconds}" data-end="${match.segment_end_seconds}" src="${match.audio_url}"></audio><button class="alignment-link" data-alignment-url="${match.alignment_url}" data-start="${match.segment_start_seconds}" data-text="${escapeHtml(data.query)}">Inspect alignment</button></div>
     </div>`;
   }).join('')}`;
   results.querySelectorAll('audio[data-start]').forEach((player) => {
@@ -155,7 +157,7 @@ function renderAudioMatches(data) {
     });
   });
   results.querySelectorAll('.alignment-link').forEach((button) => {
-    button.addEventListener('click', () => inspectCorpusAlignment(button));
+    button.addEventListener('click', () => inspectAudioAlignment(button));
   });
 }
 
@@ -194,20 +196,31 @@ async function submitTextSearch(event) {
   }
   const button = event.currentTarget.querySelector('button[type="submit"]');
   button.disabled = true;
-  button.textContent = 'Searching…';
+  button.textContent = textAudioMode === 'single' ? 'Finding segments…' : 'Searching…';
   try {
-    const data = await requestJson('/api/retrieve/audio', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, top_k: 5 }),
-    });
+    const requestBody = { query, top_k: 5 };
+    if (textAudioMode === 'single') {
+      if (!locatorRecord) {
+        showToast('Choose and index one audio file first.', true);
+        return;
+      }
+      requestBody.audio_id = locatorRecord.id;
+    }
+    const data = await requestJson(
+      textAudioMode === 'single' ? '/api/retrieve/segments' : '/api/retrieve/audio',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+      },
+    );
     renderAudioMatches(data);
     document.querySelector('#alignment-panel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   } catch (error) {
     showToast(error.message, true);
   } finally {
     button.disabled = false;
-    button.innerHTML = 'Search audio <span>↗</span>';
+    button.innerHTML = textAudioMode === 'single' ? 'Find segments <span>↗</span>' : 'Search audio <span>↗</span>';
   }
 }
 
@@ -257,6 +270,72 @@ async function addToCorpus(files) {
   }
 }
 
+function setTextAudioMode(mode) {
+  textAudioMode = mode;
+  const singleClip = mode === 'single';
+  document.querySelector('#collection-controls').hidden = singleClip;
+  document.querySelector('#locator-controls').hidden = !singleClip;
+  document.querySelectorAll('[data-search-mode]').forEach((button) => {
+    const active = button.dataset.searchMode === mode;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  document.querySelector('#text-search-form .form-footer > span').textContent = singleClip
+    ? 'Ranks the strongest non-overlapping 10-second windows in this clip.'
+    : 'Try specifying tempo, key, time signature or chords.';
+  document.querySelector('#text-search-form button[type="submit"]').innerHTML = singleClip
+    ? 'Find segments <span>↗</span>'
+    : 'Search audio <span>↗</span>';
+  document.querySelector('#audio-results').innerHTML = '';
+}
+
+async function indexLocatorFile(file) {
+  const status = document.querySelector('#locator-file-status');
+  const clearButton = document.querySelector('#clear-locator');
+  const fileInput = document.querySelector('#locator-file');
+  status.textContent = `Indexing ${file.name} with FIGMA…`;
+  clearButton.disabled = true;
+  fileInput.disabled = true;
+  const body = new FormData();
+  body.append('file', file);
+  try {
+    const record = await requestJson('/api/locate', { method: 'POST', body });
+    locatorRecord = record;
+    document.querySelector('#locator-file-name').textContent = record.name;
+    status.textContent = `${record.segments} windows · ${formatTimestamp(record.duration_seconds)}`;
+    document.querySelector('#locator-index-status').textContent = 'Single clip indexed';
+    document.querySelector('#locator-dot').classList.add('ready');
+    clearButton.disabled = false;
+    document.querySelector('#audio-results').innerHTML = '';
+    showToast(`Indexed ${record.name} into ${record.segments} overlapping windows.`);
+  } catch (error) {
+    status.textContent = locatorRecord
+      ? `${locatorRecord.segments} windows · ${formatTimestamp(locatorRecord.duration_seconds)}`
+      : 'Could not index this file.';
+    clearButton.disabled = !locatorRecord;
+    showToast(error.message, true);
+  } finally {
+    fileInput.disabled = false;
+  }
+}
+
+async function clearLocatorFile() {
+  try {
+    await requestJson('/api/locate', { method: 'DELETE' });
+    locatorRecord = null;
+    document.querySelector('#locator-file').value = '';
+    document.querySelector('#locator-file-name').textContent = 'Choose one audio file';
+    document.querySelector('#locator-file-status').textContent = 'Index its 10-second windows, then describe the sound to find.';
+    document.querySelector('#locator-index-status').textContent = 'No single clip indexed';
+    document.querySelector('#locator-dot').classList.remove('ready');
+    document.querySelector('#clear-locator').disabled = true;
+    document.querySelector('#audio-results').innerHTML = '';
+    showToast('Single clip and its window index cleared.');
+  } catch (error) {
+    showToast(error.message, true);
+  }
+}
+
 async function refreshCorpus() {
   const data = await requestJson('/api/corpus');
   const count = data.clips.length;
@@ -266,6 +345,17 @@ async function refreshCorpus() {
   document.querySelector('#corpus-dot').classList.toggle('ready', count > 0);
   document.querySelector('#explorer-empty').hidden = count > 0;
   document.querySelector('#explorer-list').innerHTML = data.clips.map((clip) => `<div class="explorer-row"><span class="explorer-wave">∿</span><span title="${escapeHtml(clip.name)}">${escapeHtml(clip.name)}</span></div>`).join('');
+}
+
+async function refreshLocator() {
+  const data = await requestJson('/api/locate');
+  locatorRecord = data.clip;
+  if (!locatorRecord) return;
+  document.querySelector('#locator-file-name').textContent = locatorRecord.name;
+  document.querySelector('#locator-file-status').textContent = `${locatorRecord.segments} windows · ${formatTimestamp(locatorRecord.duration_seconds)}`;
+  document.querySelector('#locator-index-status').textContent = 'Single clip indexed';
+  document.querySelector('#locator-dot').classList.add('ready');
+  document.querySelector('#clear-locator').disabled = false;
 }
 
 async function clearCorpus() {
@@ -279,15 +369,14 @@ async function clearCorpus() {
   }
 }
 
-async function inspectCorpusAlignment(button) {
+async function inspectAudioAlignment(button) {
   button.disabled = true;
   button.textContent = 'Loading…';
   try {
     const body = new FormData();
     body.append('text', button.dataset.text);
     body.append('start_seconds', button.dataset.start);
-    const audioId = button.dataset.audioUrl.split('/').pop();
-    const data = await requestJson(`/api/alignment/corpus/${encodeURIComponent(audioId)}`, { method: 'POST', body });
+    const data = await requestJson(button.dataset.alignmentUrl, { method: 'POST', body });
     showAlignment(data);
   } catch (error) {
     showToast(error.message, true);
@@ -400,6 +489,14 @@ function renderBenchmark(name) {
 document.querySelector('#load-model-button').addEventListener('click', loadModel);
 document.querySelector('#text-search-form').addEventListener('submit', submitTextSearch);
 document.querySelector('#audio-search-form').addEventListener('submit', submitAudioSearch);
+document.querySelectorAll('[data-search-mode]').forEach((button) => {
+  button.addEventListener('click', () => setTextAudioMode(button.dataset.searchMode));
+});
+document.querySelector('#locator-file').addEventListener('change', (event) => {
+  const file = event.currentTarget.files[0];
+  if (file) indexLocatorFile(file);
+});
+document.querySelector('#clear-locator').addEventListener('click', clearLocatorFile);
 document.querySelector('#choose-corpus').addEventListener('click', (event) => {
   event.preventDefault();
   document.querySelector('#corpus-files').click();
@@ -434,4 +531,5 @@ document.querySelectorAll('.nav-link').forEach((link) => link.addEventListener('
 renderBenchmark(currentBenchmark);
 refreshStatus();
 refreshCorpus().catch((error) => showToast(error.message, true));
+refreshLocator().catch((error) => showToast(error.message, true));
 setInterval(refreshStatus, 30_000);

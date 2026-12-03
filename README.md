@@ -52,7 +52,9 @@ licenses and attribute MuQ and E5 before using the model or data.
    windows with a 5-second stride. Results show the best-scoring window per clip,
    ranked by cosine similarity between FIGMA's actual text and audio embeddings;
    playback is limited to that window. Indexing time grows with clip length because
-   each window runs through the model.
+   each window runs through the model. Select **Find in one clip** to index just
+   one file and rank up to five strongest non-overlapping matching windows; use
+   **Clear file** to delete the uploaded source and its in-memory window embeddings.
 3. Under **Audio → Text**, upload a clip and enter at least two candidate
    descriptions, one per line. FIGMA ranks those descriptions against the
    uploaded audio. Similarities are relative to the candidates supplied.
@@ -69,6 +71,10 @@ similarities—not confidence or probabilities. The uploaded collection is held
 in the running process and is cleared on server restart. Audio is stored
 temporarily in the repository's ignored `data/` directory and is only served by
 the local app.
+
+Single-clip search stores the uploaded source audio and its window embeddings
+while the local server is running; it does not create trimmed audio files.
+**Clear file** removes that uploaded source and releases its window embeddings.
 
 ## Architecture
 
