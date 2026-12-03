@@ -75,6 +75,17 @@ class Figma(nn.Module):
         t_cls = t_seq[:, 0, :]
         return F.normalize(self.text_proj(t_cls), dim=-1, eps=1e-8)
 
+    @torch.no_grad()
+    def encode_alignment(self, wavs, text_inputs):
+        """Return frame-to-token cosine similarities: [B, audio_frames, text_tokens]."""
+        wavs = torch.nan_to_num(wavs, nan=0.0, posinf=0.0, neginf=0.0)
+        with torch.amp.autocast("cuda", enabled=False):
+            a_seq = self.muq(wavs).last_hidden_state
+        t_seq = self.text_encoder(**text_inputs).last_hidden_state
+        a_tokens = F.normalize(self.audio_proj(a_seq), dim=-1, eps=1e-8)
+        t_tokens = F.normalize(self.text_proj(t_seq), dim=-1, eps=1e-8)
+        return torch.matmul(a_tokens, t_tokens.transpose(1, 2))
+
     @classmethod
     def from_checkpoint(cls, ckpt_path, device="cpu"):
         model = cls().to(device).eval()
