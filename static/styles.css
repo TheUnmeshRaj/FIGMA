@@ -184,6 +184,23 @@ textarea:focus { border-color: #7a8a57; box-shadow: 0 0 0 2px #c6ed6810; }
 .result-row-caption { grid-template-columns: 23px minmax(0, 1fr) auto; }
 .result-caption { color: #c8ccc2; font-size: 11px; line-height: 1.55; }
 .result-row-caption .result-score { text-align: right; white-space: nowrap; }
+.prompt-comparison { margin-top: 16px; padding: 12px; border: 1px solid var(--line-soft); background: #141714; }
+.prompt-comparison summary { color: #cbd0c4; cursor: pointer; font-size: 11px; }
+.prompt-comparison>p { margin: 10px 0; color: #7e867a; font-size: 10px; line-height: 1.6; }
+.prompt-comparison textarea { margin-bottom: 9px; }
+.comparison-note { margin: 0 0 12px; color: #80887c; font-size: 10px; line-height: 1.6; }
+.comparison-card { padding: 13px 0; border-top: 1px solid #252a24; }
+.comparison-heading { display: flex; align-items: flex-start; gap: 9px; }
+.comparison-heading .result-rank { padding-top: 2px; }
+.comparison-best { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 8px 0 10px 32px; color: #889182; font: 9px var(--mono); }
+.comparison-best b { color: var(--lime); font-weight: 500; }
+.comparison-best .alignment-link { margin-left: auto; }
+.comparison-timeline { display: grid; grid-auto-flow: column; gap: 2px; height: 34px; margin-left: 32px; overflow-x: auto; overflow-y: hidden; }
+.timeline-window { min-width: 0; padding: 0; overflow: hidden; border: 1px solid #151815; border-radius: 2px; cursor: pointer; opacity: .8; transition: opacity .15s, transform .15s; }
+.timeline-window:hover, .timeline-window:focus-visible { z-index: 1; opacity: 1; outline: 1px solid var(--lime); transform: scaleY(1.12); }
+.timeline-window span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.comparison-axis { display: flex; justify-content: space-between; margin: 5px 0 8px 32px; color: #667064; font: 8px var(--mono); }
+.comparison-player { display: block; width: min(100%, 300px); height: 30px; margin-left: 32px; }
 .lab-disclaimer { display: flex; align-items: center; gap: 15px; margin-top: 12px; padding: 12px 15px; border: 1px solid var(--line-soft); background: #151815; }
 .lab-disclaimer>span:first-child { flex: 0 0 auto; color: var(--lime); font-size: 8px; }
 .lab-disclaimer p { flex: 1; margin: 0; color: #899085; font-size: 10px; }

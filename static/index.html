@@ -111,16 +111,22 @@
               <div id="locator-controls" hidden>
                 <label class="file-picker" for="locator-file">
                   <input id="locator-file" type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,.aac,audio/*">
-                  <span class="file-picker-icon">↑</span><span><b id="locator-file-name">Choose one audio file</b><small id="locator-file-status">Index its 10-second windows, then describe the sound to find.</small></span>
+                  <span class="file-picker-icon">↑</span><span><b id="locator-file-name">Choose one audio file</b><small id="locator-file-status">Its audio and FIGMA window index will be saved under data/.</small></span>
                   <span class="file-picker-action">BROWSE</span>
                 </label>
-                <div class="corpus-summary"><span><i class="status-dot" id="locator-dot"></i><span id="locator-index-status">No single clip indexed</span></span><button class="text-button" id="clear-locator" disabled>Clear file</button></div>
+                <div class="corpus-summary"><span><i class="status-dot" id="locator-dot"></i><span id="locator-index-status">No single clip indexed</span></span><button class="text-button" id="clear-locator" disabled>Clear results</button></div>
               </div>
               <form id="text-search-form" class="search-form">
                 <label for="text-query">DESCRIBE THE SOUND</label>
                 <textarea id="text-query" rows="3" maxlength="1000" placeholder="A laid-back jazz quartet in F minor, with brushed drums and a steady 92 BPM swing…"></textarea>
                 <div class="form-footer"><span>Try specifying tempo, key, time signature or chords.</span><button class="button button-primary button-small" type="submit">Search audio <span>↗</span></button></div>
               </form>
+              <details id="prompt-comparison" class="prompt-comparison" hidden>
+                <summary>Compare descriptions across the track</summary>
+                <p>Enter 2–5 descriptions, one per line. Each timeline uses real FIGMA cosine similarity for every indexed window; select a cell to audition that window.</p>
+                <textarea id="compare-queries" rows="4" maxlength="5000" placeholder="A powerful female vocal over pounding drums and bright synths.&#10;A bright instrumental synth melody with a pulsing bass.&#10;A quieter vocal passage over a steady beat."></textarea>
+                <button class="button button-quiet button-small" id="compare-prompts" type="button">Compare prompts <span>↗</span></button>
+              </details>
               <div class="results-block" id="audio-results" aria-live="polite"></div>
             </article>
 
@@ -139,7 +145,7 @@
               <div class="results-block" id="text-results" aria-live="polite"></div>
             </article>
           </div>
-          <div class="lab-disclaimer"><span>LOCAL INFERENCE</span><p>Text → Audio scores overlapping 10-second windows, 5 seconds apart. Collection mode returns the best window per clip; single-clip mode ranks up to five strongest non-overlapping windows. Cosine similarity is not confidence or precise event boundaries.</p><span id="runtime-summary">10 s · 24 kHz · 512-d</span></div>
+          <div class="lab-disclaimer"><span>LOCAL INFERENCE</span><p>Text → Audio scores overlapping 10-second windows, 5 seconds apart. Collection mode returns the best window per clip; single-clip mode ranks up to five strongest non-overlapping windows. The single-clip source and index are kept under data/, including after clearing results.</p><span id="runtime-summary">10 s · 24 kHz · 512-d</span></div>
 
           <div class="alignment-panel" id="alignment-panel">
             <div class="alignment-header"><div><div class="eyebrow"><span class="eyebrow-line"></span> MODEL-PROJECTED FEATURE SIMILARITY</div><h3>Frame-to-token <em>alignment.</em></h3></div><span class="alignment-tag">LIVE MODEL OUTPUT</span></div>

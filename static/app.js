@@ -137,22 +137,63 @@ function renderAudioMatches(data) {
     const width = Math.max(2, Math.min(100, Math.abs(match.score) / maximum * 100));
     return `<div class="result-row">
       <span class="result-rank">${String(index + 1).padStart(2, '0')}</span>
-      <div class="result-info"><div class="result-name" title="${escapeHtml(match.name)}">${escapeHtml(match.name)}</div><div class="result-segment">Match window ${formatTimestamp(match.segment_start_seconds)}–${formatTimestamp(match.segment_end_seconds)}</div><div class="score-track"><i style="width:${width}%"></i></div><div class="result-score">cosine ${scoreLabel(match.score)} · not confidence</div></div>
+      <div class="result-info"><div class="result-name" title="${escapeHtml(match.name)}">${escapeHtml(match.name)}</div><div class="result-segment">Match window ${formatTimestamp(match.segment_start_seconds)}–${formatTimestamp(match.segment_end_seconds)}</div><div class="score-track"><i style="width:${width}%"></i></div></div>
       <div class="result-actions"><audio controls preload="none" data-start="${match.segment_start_seconds}" data-end="${match.segment_end_seconds}" src="${match.audio_url}"></audio><button class="alignment-link" data-alignment-url="${match.alignment_url}" data-start="${match.segment_start_seconds}" data-text="${escapeHtml(data.query)}">Inspect alignment</button></div>
     </div>`;
   }).join('')}`;
-  results.querySelectorAll('audio[data-start]').forEach((player) => {
-    const start = Number(player.dataset.start);
-    const end = Number(player.dataset.end);
+  bindSegmentPlayback(results);
+  results.querySelectorAll('.alignment-link').forEach((button) => {
+    button.addEventListener('click', () => inspectAudioAlignment(button));
+  });
+}
+
+function bindSegmentPlayback(container) {
+  container.querySelectorAll('audio[data-start]').forEach((player) => {
     player.addEventListener('play', () => {
+      const start = Number(player.dataset.start);
+      const end = Number(player.dataset.end);
       if (player.currentTime < start || player.currentTime >= end) {
         player.currentTime = start;
       }
     });
     player.addEventListener('timeupdate', () => {
+      const start = Number(player.dataset.start);
+      const end = Number(player.dataset.end);
       if (player.currentTime >= end) {
         player.pause();
         player.currentTime = start;
+      }
+    });
+  });
+}
+
+function renderPromptComparisons(data) {
+  const results = document.querySelector('#audio-results');
+  results.innerHTML = `<div class="results-title"><span>DESCRIPTION COMPARISON · ${escapeHtml(data.audio_name)}</span><span>cosine similarity</span></div><p class="comparison-note">Each strip shows FIGMA’s score across the track on a shared cosine scale. Click any window to listen there.</p>${data.comparisons.map((comparison, index) => {
+    const best = comparison.best_match;
+    return `<article class="comparison-card">
+      <div class="comparison-heading"><span class="result-rank">${String(index + 1).padStart(2, '0')}</span><div class="result-caption">${escapeHtml(comparison.query)}</div></div>
+      <div class="comparison-best">Best window <b>${formatTimestamp(best.segment_start_seconds)}–${formatTimestamp(best.segment_end_seconds)}</b><span>cosine ${scoreLabel(best.score)}</span><button class="alignment-link" data-alignment-url="${best.alignment_url}" data-start="${best.segment_start_seconds}" data-text="${escapeHtml(comparison.query)}">Inspect alignment</button></div>
+      <div class="comparison-timeline" style="grid-template-columns:repeat(${comparison.windows.length},minmax(7px,1fr))" role="group" aria-label="Similarity timeline for description ${index + 1}">${comparison.windows.map((window, windowIndex) => `<button class="timeline-window" type="button" style="background:${heatColor(window.score, -1, 1)}" title="${formatTimestamp(window.start_seconds)}–${formatTimestamp(window.end_seconds)} · cosine ${scoreLabel(window.score)}" aria-label="Play window ${formatTimestamp(window.start_seconds)} to ${formatTimestamp(window.end_seconds)}, cosine similarity ${scoreLabel(window.score)}" data-start="${window.start_seconds}" data-end="${window.end_seconds}" data-player="compare-player-${index}"><span>${windowIndex + 1}</span></button>`).join('')}</div>
+      <div class="comparison-axis"><span>00:00</span><span>${formatTimestamp(data.duration_seconds)}</span></div>
+      <audio id="compare-player-${index}" class="comparison-player" controls preload="none" data-start="${best.segment_start_seconds}" data-end="${best.segment_end_seconds}" src="${best.audio_url}"></audio>
+    </article>`;
+  }).join('')}`;
+  bindSegmentPlayback(results);
+  results.querySelectorAll('.timeline-window').forEach((windowButton) => {
+    windowButton.addEventListener('click', () => {
+      const player = document.getElementById(windowButton.dataset.player);
+      player.dataset.start = windowButton.dataset.start;
+      player.dataset.end = windowButton.dataset.end;
+      const playWindow = () => {
+        player.currentTime = Number(windowButton.dataset.start);
+        player.play().catch((error) => showToast(`Could not play this window: ${error.message}`, true));
+      };
+      if (Number.isFinite(player.duration)) {
+        playWindow();
+      } else {
+        player.addEventListener('loadedmetadata', playWindow, { once: true });
+        player.load();
       }
     });
   });
@@ -275,6 +316,7 @@ function setTextAudioMode(mode) {
   const singleClip = mode === 'single';
   document.querySelector('#collection-controls').hidden = singleClip;
   document.querySelector('#locator-controls').hidden = !singleClip;
+  document.querySelector('#prompt-comparison').hidden = !singleClip;
   document.querySelectorAll('[data-search-mode]').forEach((button) => {
     const active = button.dataset.searchMode === mode;
     button.classList.toggle('active', active);
@@ -287,6 +329,42 @@ function setTextAudioMode(mode) {
     ? 'Find segments <span>↗</span>'
     : 'Search audio <span>↗</span>';
   document.querySelector('#audio-results').innerHTML = '';
+}
+
+async function comparePrompts() {
+  if (!locatorRecord) {
+    showToast('Choose and index one audio file first.', true);
+    return;
+  }
+  const queries = document.querySelector('#compare-queries').value
+    .split(/\r?\n/)
+    .map((query) => query.trim())
+    .filter(Boolean);
+  if (queries.length < 2 || queries.length > 5) {
+    showToast('Enter between two and five descriptions, one per line.', true);
+    return;
+  }
+  if (queries.some((query) => query.length > 1000)) {
+    showToast('Each description must be no more than 1000 characters.', true);
+    return;
+  }
+  const button = document.querySelector('#compare-prompts');
+  button.disabled = true;
+  button.textContent = 'Comparing with FIGMA…';
+  try {
+    const data = await requestJson('/api/retrieve/compare-segments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ queries, audio_id: locatorRecord.id }),
+    });
+    renderPromptComparisons(data);
+    document.querySelector('#audio-results').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    button.disabled = false;
+    button.innerHTML = 'Compare prompts <span>↗</span>';
+  }
 }
 
 async function indexLocatorFile(file) {
@@ -319,21 +397,12 @@ async function indexLocatorFile(file) {
   }
 }
 
-async function clearLocatorFile() {
-  try {
-    await requestJson('/api/locate', { method: 'DELETE' });
-    locatorRecord = null;
-    document.querySelector('#locator-file').value = '';
-    document.querySelector('#locator-file-name').textContent = 'Choose one audio file';
-    document.querySelector('#locator-file-status').textContent = 'Index its 10-second windows, then describe the sound to find.';
-    document.querySelector('#locator-index-status').textContent = 'No single clip indexed';
-    document.querySelector('#locator-dot').classList.remove('ready');
-    document.querySelector('#clear-locator').disabled = true;
-    document.querySelector('#audio-results').innerHTML = '';
-    showToast('Single clip and its window index cleared.');
-  } catch (error) {
-    showToast(error.message, true);
-  }
+function clearLocatorResults() {
+  document.querySelector('#audio-results').innerHTML = '';
+  document.querySelector('#locator-file').value = '';
+  showToast(locatorRecord
+    ? 'Results cleared. The uploaded audio and its index are retained under data/.'
+    : 'Results cleared.');
 }
 
 async function refreshCorpus() {
@@ -488,6 +557,7 @@ function renderBenchmark(name) {
 
 document.querySelector('#load-model-button').addEventListener('click', loadModel);
 document.querySelector('#text-search-form').addEventListener('submit', submitTextSearch);
+document.querySelector('#compare-prompts').addEventListener('click', comparePrompts);
 document.querySelector('#audio-search-form').addEventListener('submit', submitAudioSearch);
 document.querySelectorAll('[data-search-mode]').forEach((button) => {
   button.addEventListener('click', () => setTextAudioMode(button.dataset.searchMode));
@@ -496,7 +566,7 @@ document.querySelector('#locator-file').addEventListener('change', (event) => {
   const file = event.currentTarget.files[0];
   if (file) indexLocatorFile(file);
 });
-document.querySelector('#clear-locator').addEventListener('click', clearLocatorFile);
+document.querySelector('#clear-locator').addEventListener('click', clearLocatorResults);
 document.querySelector('#choose-corpus').addEventListener('click', (event) => {
   event.preventDefault();
   document.querySelector('#corpus-files').click();

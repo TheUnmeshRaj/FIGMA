@@ -1,6 +1,7 @@
 """Local web demo for the published FIGMA music-retrieval model."""
 
 import asyncio
+import json
 import os
 import threading
 import uuid
@@ -20,6 +21,8 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "static"
 UPLOAD_DIR = ROOT / "data" / "uploads"
+LOCATOR_INDEX_DIR = ROOT / "data" / "locator-indexes"
+LOCATOR_ACTIVE_INDEX = LOCATOR_INDEX_DIR / "active.json"
 CHECKPOINT = Path(os.environ.get("FIGMA_CHECKPOINT", ROOT / "models" / "figma.ckpt"))
 SAMPLE_RATE = 24_000
 CLIP_SECONDS = 10.0
@@ -62,10 +65,86 @@ _locator_record: AudioRecord | None = None
 _corpus_lock = threading.RLock()
 
 
+def _persist_locator_record(record: AudioRecord) -> None:
+    LOCATOR_INDEX_DIR.mkdir(parents=True, exist_ok=True)
+    index_path = LOCATOR_INDEX_DIR / f"{record.id}.pt"
+    temporary_index = index_path.with_suffix(".pt.tmp")
+    temporary_manifest = LOCATOR_ACTIVE_INDEX.with_suffix(".json.tmp")
+    payload = {
+        "id": record.id,
+        "name": record.name,
+        "path": str(record.path),
+        "duration_seconds": record.duration_seconds,
+        "segments": [
+            {
+                "start_seconds": segment.start_seconds,
+                "end_seconds": segment.end_seconds,
+                "embedding": segment.embedding.detach().cpu(),
+            }
+            for segment in record.segments
+        ],
+    }
+    try:
+        torch.save(payload, temporary_index)
+        temporary_index.replace(index_path)
+        temporary_manifest.write_text(
+            json.dumps({"id": record.id}), encoding="utf-8"
+        )
+        temporary_manifest.replace(LOCATOR_ACTIVE_INDEX)
+    finally:
+        temporary_index.unlink(missing_ok=True)
+        temporary_manifest.unlink(missing_ok=True)
+
+
+def _restore_locator_record() -> None:
+    global _locator_record
+
+    if not LOCATOR_ACTIVE_INDEX.is_file():
+        return
+    try:
+        record_id = json.loads(LOCATOR_ACTIVE_INDEX.read_text(encoding="utf-8"))["id"]
+        if not isinstance(record_id, str) or Path(record_id).name != record_id:
+            raise ValueError("Invalid locator index identifier.")
+        index_path = LOCATOR_INDEX_DIR / f"{record_id}.pt"
+        payload = torch.load(index_path, map_location="cpu", weights_only=True)
+        audio_path = Path(payload["path"])
+        if audio_path.resolve().parent != UPLOAD_DIR.resolve():
+            raise ValueError("Saved locator audio path is outside the uploads directory.")
+        if not audio_path.is_file():
+            raise FileNotFoundError(f"Saved locator audio is missing: {audio_path}")
+        segments = tuple(
+            AudioSegment(
+                start_seconds=float(segment["start_seconds"]),
+                end_seconds=float(segment["end_seconds"]),
+                embedding=segment["embedding"].float().cpu(),
+            )
+            for segment in payload["segments"]
+        )
+        _locator_record = AudioRecord(
+            id=record_id,
+            name=str(payload["name"]),
+            path=audio_path,
+            segments=segments,
+            duration_seconds=float(payload["duration_seconds"]),
+        )
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError) as error:
+        raise RuntimeError(
+            f"Could not restore the saved single-clip FIGMA index: {error}"
+        ) from error
+
+
+app.add_event_handler("startup", _restore_locator_record)
+
+
 class TextSearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=1000)
     top_k: int = Field(default=5, ge=1, le=20)
     audio_id: str | None = None
+
+
+class SegmentComparisonRequest(BaseModel):
+    queries: list[str] = Field(min_length=2, max_length=5)
+    audio_id: str = Field(min_length=1)
 
 
 def _ensure_runtime() -> Runtime:
@@ -259,6 +338,40 @@ def _rank_record_segments(
     ]
 
 
+def _compare_record_segments(
+    queries: list[str], record: AudioRecord, runtime: Runtime
+) -> list[dict]:
+    text_embeddings = _encode_text(queries, runtime)
+    segment_embeddings = torch.stack(
+        [segment.embedding for segment in record.segments]
+    )
+    score_matrix = text_embeddings @ segment_embeddings.T
+    comparisons = []
+    for query, scores in zip(queries, score_matrix):
+        windows = [
+            {
+                "start_seconds": segment.start_seconds,
+                "end_seconds": segment.end_seconds,
+                "score": float(score),
+            }
+            for segment, score in zip(record.segments, scores.tolist())
+        ]
+        best_index = int(scores.argmax().item())
+        best_segment = record.segments[best_index]
+        comparisons.append({
+            "query": query,
+            "best_match": {
+                "score": float(scores[best_index]),
+                "segment_start_seconds": best_segment.start_seconds,
+                "segment_end_seconds": best_segment.end_seconds,
+                "audio_url": f"/api/locate/audio/{record.id}",
+                "alignment_url": f"/api/alignment/locate/{record.id}",
+            },
+            "windows": windows,
+        })
+    return comparisons
+
+
 def _rank_captions(path: Path, captions: list[str], top_k: int, runtime: Runtime) -> list[dict]:
     audio_embedding = _encode_audio(path, runtime)
     text_embeddings = _encode_text(captions, runtime)
@@ -414,11 +527,15 @@ async def index_locator_audio(file: UploadFile = File(...)) -> dict:
         segments=segments,
         duration_seconds=duration_seconds,
     )
+    try:
+        _persist_locator_record(record)
+    except (OSError, RuntimeError) as error:
+        path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=500, detail=f"Could not save the audio index: {error}"
+        ) from error
     with _corpus_lock:
-        previous_record = _locator_record
         _locator_record = record
-    if previous_record is not None:
-        previous_record.path.unlink(missing_ok=True)
     return {
         "id": record.id,
         "name": record.name,
@@ -441,18 +558,6 @@ def locator_status() -> dict:
             "segments": len(record.segments),
         }
     }
-
-
-@app.delete("/api/locate")
-def clear_locator_audio() -> dict:
-    global _locator_record
-
-    with _corpus_lock:
-        record = _locator_record
-        _locator_record = None
-    if record is not None:
-        record.path.unlink(missing_ok=True)
-    return {"cleared": record is not None}
 
 
 @app.get("/api/locate/audio/{audio_id}")
@@ -478,6 +583,33 @@ async def retrieve_segments(request: TextSearchRequest) -> dict:
         _rank_record_segments, request.query, record, request.top_k, runtime
     )
     return {"query": request.query, "matches": matches, "source": "local"}
+
+
+@app.post("/api/retrieve/compare-segments")
+async def compare_segments(request: SegmentComparisonRequest) -> dict:
+    queries = [query.strip() for query in request.queries]
+    if any(not query or len(query) > 1000 for query in queries):
+        raise HTTPException(
+            status_code=422,
+            detail="Each description must contain between 1 and 1000 characters.",
+        )
+    with _corpus_lock:
+        record = _locator_record
+    if record is None or record.id != request.audio_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Choose and index one audio file before comparing descriptions.",
+        )
+    runtime = await asyncio.to_thread(_ensure_runtime)
+    comparisons = await run_in_threadpool(
+        _compare_record_segments, queries, record, runtime
+    )
+    return {
+        "audio_name": record.name,
+        "duration_seconds": record.duration_seconds,
+        "comparisons": comparisons,
+        "source": "local",
+    }
 
 
 @app.get("/api/audio/{audio_id}")

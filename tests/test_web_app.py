@@ -60,7 +60,10 @@ def test_single_clip_search_ranks_matching_windows(monkeypatch):
     monkeypatch.setattr(
         web_app,
         "_encode_text",
-        lambda texts, runtime: torch.tensor([[0.0, 1.0]]),
+        lambda texts, runtime: torch.tensor([
+            [0.0, 1.0] if text == "piano enters" else [1.0, 0.0]
+            for text in texts
+        ]),
     )
 
     matches = web_app._rank_record_segments(
@@ -71,8 +74,13 @@ def test_single_clip_search_ranks_matching_windows(monkeypatch):
     assert all(match["audio_url"] == "/api/locate/audio/single" for match in matches)
 
 
-def test_single_clip_api_indexes_searches_and_clears_source(tmp_path, monkeypatch):
-    monkeypatch.setattr(web_app, "UPLOAD_DIR", tmp_path)
+def test_single_clip_api_persists_and_restores_index(tmp_path, monkeypatch):
+    upload_dir = tmp_path / "uploads"
+    index_dir = tmp_path / "locator-indexes"
+    active_index = index_dir / "active.json"
+    monkeypatch.setattr(web_app, "UPLOAD_DIR", upload_dir)
+    monkeypatch.setattr(web_app, "LOCATOR_INDEX_DIR", index_dir)
+    monkeypatch.setattr(web_app, "LOCATOR_ACTIVE_INDEX", active_index)
     monkeypatch.setattr(web_app, "_locator_record", None)
     monkeypatch.setattr(web_app, "_ensure_runtime", lambda: object())
     monkeypatch.setattr(
@@ -89,7 +97,10 @@ def test_single_clip_api_indexes_searches_and_clears_source(tmp_path, monkeypatc
     monkeypatch.setattr(
         web_app,
         "_encode_text",
-        lambda texts, runtime: torch.tensor([[0.0, 1.0]]),
+        lambda texts, runtime: torch.tensor([
+            [0.0, 1.0] if text == "piano enters" else [1.0, 0.0]
+            for text in texts
+        ]),
     )
 
     with TestClient(web_app.app) as client:
@@ -100,8 +111,11 @@ def test_single_clip_api_indexes_searches_and_clears_source(tmp_path, monkeypatc
         assert indexed.status_code == 200
         record = indexed.json()
         assert record["segments"] == 2
-        source_path = tmp_path / f"{record['id']}.wav"
+        source_path = upload_dir / f"{record['id']}.wav"
+        index_path = index_dir / f"{record['id']}.pt"
         assert source_path.exists()
+        assert index_path.exists()
+        assert active_index.exists()
 
         search = client.post(
             "/api/retrieve/segments",
@@ -114,7 +128,32 @@ def test_single_clip_api_indexes_searches_and_clears_source(tmp_path, monkeypatc
         assert match["score"] == 1.0
         assert client.get(match["audio_url"]).content == b"original audio"
 
-        cleared = client.delete("/api/locate")
-        assert cleared.json() == {"cleared": True}
-        assert not source_path.exists()
-        assert client.get(match["audio_url"]).status_code == 404
+        comparison = client.post(
+            "/api/retrieve/compare-segments",
+            json={
+                "queries": ["piano enters", "bright guitar solo"],
+                "audio_id": record["id"],
+            },
+        )
+        assert comparison.status_code == 200
+        comparisons = comparison.json()["comparisons"]
+        assert len(comparisons) == 2
+        assert [window["score"] for window in comparisons[0]["windows"]] == [0.0, 1.0]
+        assert [window["score"] for window in comparisons[1]["windows"]] == [1.0, 0.0]
+        assert comparisons[0]["best_match"]["segment_start_seconds"] == 5.0
+        assert comparisons[1]["best_match"]["segment_start_seconds"] == 0.0
+        too_many_queries = client.post(
+            "/api/retrieve/compare-segments",
+            json={
+                "queries": [f"prompt {index}" for index in range(6)],
+                "audio_id": record["id"],
+            },
+        )
+        assert too_many_queries.status_code == 422
+
+        monkeypatch.setattr(web_app, "_locator_record", None)
+        web_app._restore_locator_record()
+        assert client.get("/api/locate").json()["clip"]["id"] == record["id"]
+        assert client.get(match["audio_url"]).content == b"original audio"
+        assert source_path.exists()
+        assert index_path.exists()
